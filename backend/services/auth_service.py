@@ -4,12 +4,18 @@ Gestiona registro y login de usuarios con contraseñas hasheadas
 """
 
 import hashlib
+import hmac
 import logging
-from datetime import datetime
+from typing import Any, Optional
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+
 from db.db_config import OracleConnection
 from config import ORACLE_SCHEMA
 
 logger = logging.getLogger(__name__)
+password_hasher = PasswordHasher()
 
 
 class AuthService:
@@ -17,17 +23,46 @@ class AuthService:
 
     @staticmethod
     def hash_password(password: str) -> str:
-        """
-        Hashea una contraseña usando SHA-256
+        """Hash a password using Argon2id with a unique random salt.
+
         Args:
-            password: Contraseña en texto plano
+            password: Plain-text password.
+
         Returns:
-            Contraseña hasheada en hexadecimal
+            Encoded Argon2id hash containing its salt and parameters.
         """
-        return hashlib.sha256(password.encode()).hexdigest()
+        return password_hasher.hash(password)
 
     @staticmethod
-    def register_user(nombre: str, apellido: str, correo: str, password: str) -> dict:
+    def verify_password(password: str, stored_hash: str) -> bool:
+        """Verify Argon2id hashes and legacy unsalted SHA-256 hashes.
+
+        Legacy support is intentionally verification-only so a successful login
+        can migrate the stored credential to Argon2id.
+
+        Args:
+            password: Plain-text password supplied by the user.
+            stored_hash: Encoded Argon2id hash or legacy SHA-256 digest.
+
+        Returns:
+            True when the password matches the stored credential.
+        """
+        if stored_hash.startswith("$argon2"):
+            try:
+                return password_hasher.verify(stored_hash, password)
+            except (VerificationError, InvalidHashError):
+                return False
+
+        legacy_hash = hashlib.sha256(password.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(legacy_hash, stored_hash)
+
+    @staticmethod
+    def register_user(
+        nombre: str,
+        apellido: str,
+        correo: str,
+        password: str,
+    ) -> dict[str, Any]:
         """
         Registra un nuevo usuario en la base de datos
         Args:
@@ -76,16 +111,16 @@ class AuthService:
                 'user_id': None
             }
 
-        except Exception as e:
-            logger.error(f"Error al registrar usuario: {str(e)}")
+        except Exception:
+            logger.exception("Error al registrar usuario")
             return {
                 'success': False,
-                'message': f'Error al registrar: {str(e)}',
+                'message': 'Error al registrar el usuario',
                 'user_id': None
             }
 
     @staticmethod
-    def login_user(correo: str, password: str) -> dict:
+    def login_user(correo: str, password: str) -> dict[str, Any]:
         """
         Valida las credenciales del usuario
         Args:
@@ -114,14 +149,26 @@ class AuthService:
 
                     usuario_id, nombre, apellido, correo_db, password_hash = result
 
-                    # Verificar contraseña
-                    password_input_hash = AuthService.hash_password(password)
-                    if password_input_hash != password_hash:
+                    # Verificar Argon2id o el formato SHA-256 heredado.
+                    if not AuthService.verify_password(password, password_hash or ""):
                         return {
                             'success': False,
                             'message': 'Correo o contraseña incorrectos',
                             'user': None
                         }
+
+                    # Migración transparente tras autenticar correctamente.
+                    if not (password_hash or "").startswith("$argon2"):
+                        cursor.execute(
+                            f"""UPDATE {ORACLE_SCHEMA}.USUARIO
+                                SET PASSWORD = :password_hash
+                                WHERE ID = :usuario_id""",
+                            {
+                                "password_hash": AuthService.hash_password(password),
+                                "usuario_id": usuario_id,
+                            },
+                        )
+                        conn.commit()
 
             logger.info(f"Usuario logueado: {correo}")
             return {
@@ -135,16 +182,16 @@ class AuthService:
                 }
             }
 
-        except Exception as e:
-            logger.error(f"Error al hacer login: {str(e)}")
+        except Exception:
+            logger.exception("Error al hacer login")
             return {
                 'success': False,
-                'message': f'Error al hacer login: {str(e)}',
+                'message': 'Error al iniciar sesión',
                 'user': None
             }
 
     @staticmethod
-    def get_user_by_email(correo: str) -> dict:
+    def get_user_by_email(correo: str) -> Optional[dict[str, str]]:
         """
         Obtiene información de un usuario por su correo
         Args:
@@ -156,7 +203,7 @@ class AuthService:
             with OracleConnection() as conn:
                 with conn.cursor() as cursor:
                     cursor.execute(
-                        f"""SELECT NOMBRE, APELLIDO, CORREO, PASSWORD 
+                        f"""SELECT NOMBRE, APELLIDO, CORREO
                            FROM {ORACLE_SCHEMA}.USUARIO WHERE CORREO = :correo""",
                         {'correo': correo}
                     )
@@ -165,14 +212,13 @@ class AuthService:
                     if not result:
                         return None
 
-                    nombre, apellido, correo_db, password_hash = result
+                    nombre, apellido, correo_db = result
                     return {
                         'NOMBRE': nombre,
                         'APELLIDO': apellido,
                         'CORREO': correo_db,
-                        'PASSWORD': password_hash
                     }
 
-        except Exception as e:
-            logger.error(f"Error al obtener usuario: {str(e)}")
+        except Exception:
+            logger.exception("Error al obtener usuario")
             return None
