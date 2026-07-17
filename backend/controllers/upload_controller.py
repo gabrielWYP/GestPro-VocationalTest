@@ -5,6 +5,7 @@ Maneja las peticiones HTTP de subida de archivos a OCI
 import logging
 from flask import request, jsonify
 from services.upload_service import UploadService
+from utils.decorators import login_required
 from utils.errors import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -14,13 +15,14 @@ class UploadController:
     """Controlador para subida de archivos"""
     
     @staticmethod
+    @login_required
     def upload_image():
         """
         Endpoint POST /upload/image
         Sube una imagen a Oracle Cloud Infrastructure
         
         Multipart/form-data:
-        - file: archivo de imagen (jpg, png, gif, webp, svg)
+        - file: archivo de imagen (jpg, png, gif, webp)
         
         Returns:
             JSON con información del archivo subido
@@ -48,15 +50,16 @@ class UploadController:
             
             # Validar imagen
             try:
-                UploadService.validate_image(file.filename, file_size)
+                content_type = UploadService.validate_image(
+                    file.filename,
+                    file_size,
+                    file_content,
+                )
             except ValidationError as e:
                 return jsonify({
                     'success': False,
                     'message': str(e)
                 }), 400
-            
-            # Obtener el content type del archivo
-            content_type = file.content_type
             
             # Subir archivo a OCI
             result = UploadService.upload_to_oci(
@@ -84,6 +87,7 @@ class UploadController:
             }), 500
     
     @staticmethod
+    @login_required
     def upload_multiple_images():
         """
         Endpoint POST /upload/images
@@ -138,13 +142,17 @@ class UploadController:
                     file_size = len(file_content)
                     
                     # Validar
-                    UploadService.validate_image(file.filename, file_size)
+                    content_type = UploadService.validate_image(
+                        file.filename,
+                        file_size,
+                        file_content,
+                    )
                     
                     # Subir
                     result = UploadService.upload_to_oci(
                         file_content=file_content,
                         filename=file.filename,
-                        content_type=file.content_type
+                        content_type=content_type
                     )
                     
                     uploaded_files.append(result)
@@ -156,11 +164,12 @@ class UploadController:
                         'filename': file.filename,
                         'error': str(e)
                     })
-                except Exception as e:
+                except Exception:
+                    logger.exception("Error al subir archivo del lote")
                     errors.append({
                         'index': idx,
                         'filename': file.filename,
-                        'error': f'Error al subir: {str(e)}'
+                        'error': 'Error al subir el archivo'
                     })
             
             # Preparar respuesta

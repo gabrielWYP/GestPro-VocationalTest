@@ -7,6 +7,9 @@ import os
 import uuid
 import mimetypes
 from datetime import datetime
+from typing import Optional
+from urllib.parse import quote
+
 import requests
 from config import OCI_PREAUTH_URL
 from utils.errors import ValidationError
@@ -17,23 +20,56 @@ logger = logging.getLogger(__name__)
 class UploadService:
     """Servicio para manejar subida de archivos a OCI"""
     
-    # Extensiones de imagen permitidas
-    ALLOWED_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'}
+    ALLOWED_IMAGE_TYPES = {
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.gif': 'image/gif',
+        '.webp': 'image/webp',
+    }
+    ALLOWED_EXTENSIONS = frozenset(ALLOWED_IMAGE_TYPES)
     
     # Tamaño máximo de archivo: 10MB
     MAX_FILE_SIZE = 10 * 1024 * 1024
     
     @staticmethod
-    def validate_image(filename, file_size):
+    def detect_image_mime(file_content: bytes) -> Optional[str]:
+        """Detect the MIME type of a supported raster image by signature.
+
+        Args:
+            file_content: Raw file content.
+
+        Returns:
+            The canonical MIME type, or None when the signature is unsupported.
         """
-        Valida que el archivo sea una imagen válida
+        if file_content.startswith(b'\xff\xd8\xff'):
+            return 'image/jpeg'
+        if file_content.startswith(b'\x89PNG\r\n\x1a\n'):
+            return 'image/png'
+        if file_content.startswith((b'GIF87a', b'GIF89a')):
+            return 'image/gif'
+        if (
+            file_content.startswith(b'RIFF')
+            and len(file_content) >= 12
+            and file_content[8:12] == b'WEBP'
+        ):
+            return 'image/webp'
+        return None
+
+    @staticmethod
+    def validate_image(filename: str, file_size: int, file_content: bytes) -> str:
+        """Validate extension, size, and binary signature of an image.
         
         Args:
-            filename (str): Nombre del archivo
-            file_size (int): Tamaño del archivo en bytes
+            filename: Original filename.
+            file_size: File size in bytes.
+            file_content: Raw content used for signature validation.
             
+        Returns:
+            Canonical MIME type detected from the file content.
+
         Raises:
-            ValidationError: Si el archivo no es válido
+            ValidationError: If the file is empty, oversized, or spoofed.
         """
         if not filename:
             raise ValidationError("Nombre de archivo vacío")
@@ -49,11 +85,21 @@ class UploadService:
         if file_size > UploadService.MAX_FILE_SIZE:
             max_mb = UploadService.MAX_FILE_SIZE / (1024 * 1024)
             raise ValidationError(f"Archivo muy grande. Tamaño máximo: {max_mb}MB")
+
+        if file_size == 0 or len(file_content) != file_size:
+            raise ValidationError("El archivo está vacío o incompleto")
+
+        detected_mime = UploadService.detect_image_mime(file_content)
+        expected_mime = UploadService.ALLOWED_IMAGE_TYPES[ext]
+        if detected_mime != expected_mime:
+            raise ValidationError(
+                "El contenido del archivo no corresponde a una imagen permitida"
+            )
         
-        return True
+        return detected_mime
     
     @staticmethod
-    def generate_unique_filename(original_filename):
+    def generate_unique_filename(original_filename: str) -> str:
         """
         Genera un nombre único para el archivo
         
@@ -69,7 +115,11 @@ class UploadService:
         return f"{timestamp}_{unique_id}{ext}"
     
     @staticmethod
-    def upload_to_oci(file_content, filename, content_type=None):
+    def upload_to_oci(
+        file_content: bytes,
+        filename: str,
+        content_type: Optional[str] = None,
+    ) -> dict[str, object]:
         """
         Sube un archivo a OCI usando URL pre-autenticada
         
@@ -121,27 +171,25 @@ class UploadService:
             if response.status_code in [200, 201]:
                 logger.info(f"✓ Archivo subido exitosamente: {unique_filename}")
                 
-                # URL pública del archivo (sin query params de auth)
-                public_url = upload_url.split('?')[0] if '?' in upload_url else upload_url
-                
                 return {
                     'success': True,
                     'filename': unique_filename,
                     'original_filename': filename,
-                    'url': public_url,
+                    # Never expose the write PAR. Reads stay behind the proxy.
+                    'url': f"/api/image/proxy?path={quote(unique_filename)}",
                     'size': len(file_content),
                     'content_type': content_type,
                     'uploaded_at': datetime.now().isoformat()
                 }
             else:
-                logger.error(f"Error subiendo archivo. Status: {response.status_code}, Response: {response.text}")
-                raise Exception(f"Error al subir archivo: {response.status_code}")
+                logger.error("Error subiendo archivo. Status: %s", response.status_code)
+                raise RuntimeError("OCI rechazó la carga")
                 
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Error de conexión al subir archivo: {str(e)}")
-            raise Exception(f"Error de conexión: {str(e)}")
-        except Exception as e:
-            logger.error(f"Error inesperado al subir archivo: {str(e)}")
+        except requests.exceptions.RequestException:
+            logger.exception("Error de conexión al subir archivo")
+            raise RuntimeError("No se pudo conectar con el almacenamiento")
+        except Exception:
+            logger.exception("Error inesperado al subir archivo")
             raise
     
     @staticmethod
