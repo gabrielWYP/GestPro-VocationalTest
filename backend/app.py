@@ -14,7 +14,7 @@ Estructura:
 import logging
 import os
 import sys
-from flask import Flask, Response
+from flask import Flask
 from whitenoise import WhiteNoise
 from config import DEBUG
 from routes import register_blueprints
@@ -50,23 +50,9 @@ else:
 
 app = Flask(__name__, template_folder=template_dir, static_folder=static_dir)
 app.config['DEBUG'] = DEBUG or IS_DEVELOPMENT
-
-# Configurar sesiones y rechazar claves conocidas de desarrollo en producción.
-INSECURE_SECRET_KEYS = {
-    '',
-    'dev-key-not-for-production',
-    'dev-secret-key-change-in-production',
-}
-secret_key = os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production')
-if not IS_DEVELOPMENT and secret_key in INSECURE_SECRET_KEYS:
-    raise RuntimeError(
-        'SECRET_KEY insegura: configura una clave aleatoria mediante el entorno'
-    )
-
-app.config['SECRET_KEY'] = secret_key
+# Configurar secret key para sesiones
+app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production')
 app.config['SESSION_COOKIE_HTTPONLY'] = True
-app.config['SESSION_COOKIE_SECURE'] = not IS_DEVELOPMENT
-app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['PERMANENT_SESSION_LIFETIME'] = 86400  # 24 horas
 
 # Agregar WhiteNoise para servir archivos estáticos en producción
@@ -75,36 +61,6 @@ if not IS_DEVELOPMENT:
 
 # Registrar blueprints (rutas)
 register_blueprints(app)
-
-
-@app.after_request
-def add_security_headers(response: Response) -> Response:
-    """Apply browser security controls without breaking the current UI."""
-    response.headers['X-Content-Type-Options'] = 'nosniff'
-    response.headers['X-Frame-Options'] = 'DENY'
-    response.headers['Referrer-Policy'] = 'no-referrer'
-    response.headers['Permissions-Policy'] = (
-        'geolocation=(), microphone=(), camera=()'
-    )
-    # Inline script/style allowances preserve current templates. Object and
-    # frame execution remain disabled while the UI is migrated to nonces.
-    response.headers.setdefault('Content-Security-Policy', (
-        "default-src 'self'; "
-        "base-uri 'self'; "
-        "connect-src 'self'; "
-        "font-src 'self' https://fonts.gstatic.com; "
-        "form-action 'self'; "
-        "frame-ancestors 'none'; "
-        "img-src 'self' data:; "
-        "object-src 'none'; "
-        "script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com"
-    ))
-    if not IS_DEVELOPMENT:
-        response.headers['Strict-Transport-Security'] = (
-            'max-age=31536000; includeSubDomains'
-        )
-    return response
 
 # Handlers para errores
 @app.errorhandler(404)
