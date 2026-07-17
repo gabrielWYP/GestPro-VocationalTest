@@ -6,6 +6,7 @@ Maneja las peticiones HTTP de registro y login
 import logging
 from flask import request, jsonify, session
 from services.auth_service import AuthService
+from utils.decorators import login_required
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,13 @@ class AuthController:
         }
         """
         try:
-            data = request.get_json()
+            data = request.get_json(silent=True)
+
+            if not isinstance(data, dict):
+                return jsonify({
+                    'success': False,
+                    'message': 'El cuerpo debe ser JSON válido'
+                }), 400
 
             # Validar campos requeridos
             required_fields = ['nombre', 'apellido', 'correo', 'password']
@@ -64,11 +71,11 @@ class AuthController:
             else:
                 return jsonify(result), 400
 
-        except Exception as e:
-            logger.error(f"Error en registro: {str(e)}")
+        except Exception:
+            logger.exception("Error en registro")
             return jsonify({
                 'success': False,
-                'message': f'Error en el servidor: {str(e)}'
+                'message': 'Error interno del servidor'
             }), 500
 
     @staticmethod
@@ -83,7 +90,13 @@ class AuthController:
         }
         """
         try:
-            data = request.get_json()
+            data = request.get_json(silent=True)
+
+            if not isinstance(data, dict):
+                return jsonify({
+                    'success': False,
+                    'message': 'El cuerpo debe ser JSON válido'
+                }), 400
 
             # Validar campos requeridos
             if 'correo' not in data or 'password' not in data:
@@ -117,29 +130,23 @@ class AuthController:
             else:
                 return jsonify(result), 401
 
-        except Exception as e:
-            logger.error(f"Error en login: {str(e)}")
+        except Exception:
+            logger.exception("Error en login")
             return jsonify({
                 'success': False,
-                'message': f'Error en el servidor: {str(e)}'
+                'message': 'Error interno del servidor'
             }), 500
 
     @staticmethod
+    @login_required
     def get_profile():
         """
-        Endpoint GET /auth/profile/:correo
-        Obtiene el perfil de un usuario
+        Endpoint GET /auth/profile
+        Obtiene exclusivamente el perfil del usuario autenticado
         """
         try:
-            correo = request.args.get('correo')
-
-            if not correo:
-                return jsonify({
-                    'success': False,
-                    'message': 'Parámetro correo requerido'
-                }), 400
-
-            user = AuthService.get_user_by_email(correo.lower())
+            correo = session['usuario']['correo'].lower()
+            user = AuthService.get_user_by_email(correo)
 
             if user:
                 return jsonify({
@@ -152,11 +159,11 @@ class AuthController:
                     'message': 'Usuario no encontrado'
                 }), 404
 
-        except Exception as e:
-            logger.error(f"Error al obtener perfil: {str(e)}")
+        except Exception:
+            logger.exception("Error al obtener perfil")
             return jsonify({
                 'success': False,
-                'message': f'Error en el servidor: {str(e)}'
+                'message': 'Error interno del servidor'
             }), 500
 
     @staticmethod
@@ -180,11 +187,11 @@ class AuthController:
                     'user': None
                 }), 200
 
-        except Exception as e:
-            logger.error(f"Error al verificar sesión: {str(e)}")
+        except Exception:
+            logger.exception("Error al verificar sesión")
             return jsonify({
                 'success': False,
-                'message': f'Error en el servidor: {str(e)}'
+                'message': 'Error interno del servidor'
             }), 500
 
     @staticmethod
@@ -195,17 +202,18 @@ class AuthController:
         """
         try:
             if 'usuario' in session:
+                correo = session['usuario'].get('correo')
                 session.pop('usuario', None)
-                logger.info(f"Usuario deslogueado: {session.get('usuario', {}).get('correo')}")
+                logger.info(f"Usuario deslogueado: {correo}")
             
             return jsonify({
                 'success': True,
                 'message': 'Sesión cerrada exitosamente'
             }), 200
 
-        except Exception as e:
-            logger.error(f"Error al cerrar sesión: {str(e)}")
+        except Exception:
+            logger.exception("Error al cerrar sesión")
             return jsonify({
                 'success': False,
-                'message': f'Error en el servidor: {str(e)}'
+                'message': 'Error interno del servidor'
             }), 500
