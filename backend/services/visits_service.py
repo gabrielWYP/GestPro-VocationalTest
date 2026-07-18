@@ -3,26 +3,18 @@ Servicio para registrar y gestionar visitas de usuarios no autenticados
 Almacena datos de visitantes basado en visitor_id (cookie UUID)
 """
 import logging
-from typing import Any, Optional
-
+from datetime import datetime
 from db.db_config import OracleConnection
 from config import ORACLE_SCHEMA
 
 logger = logging.getLogger(__name__)
-UNKNOWN_PAGE = "/otro"
 
 
 class VisitsService:
     """Servicio para rastrear visitas de usuarios anónimos"""
     
     @staticmethod
-    def register_visit(
-        visitor_id: str,
-        page: str,
-        user_agent: Optional[str] = None,
-        ip_address: Optional[str] = None,
-        device_type: Optional[str] = None,
-    ) -> dict[str, Any]:
+    def register_visit(visitor_id: str, page: str, user_agent: str = None, ip_address: str = None, device_type: str = None) -> dict:
         """
         Registra o actualiza una visita en la base de datos
         
@@ -114,16 +106,16 @@ class VisitsService:
                             }
                         }
                         
-        except Exception:
-            logger.exception("Error registrando visita")
+        except Exception as e:
+            logger.error(f"Error registrando visita: {str(e)}")
             return {
                 'success': False,
-                'message': 'Error registrando la visita',
+                'message': f'Error registrando visita: {str(e)}',
                 'visitor_data': None
             }
     
     @staticmethod
-    def get_visitor_info(visitor_id: str) -> Optional[dict[str, Any]]:
+    def get_visitor_info(visitor_id: str) -> dict:
         """
         Obtiene información de un visitante específico
         
@@ -137,7 +129,7 @@ class VisitsService:
             with OracleConnection() as conn:
                 with conn.cursor() as cursor:
                     query = f"""
-                    SELECT VISITOR_ID, PRIMERA_VISITA, ULTIMA_VISITA, CANTIDAD_VISITAS, PAGINA, DEVICE_TYPE
+                    SELECT VISITOR_ID, PRIMEIRA_VISITA, ULTIMA_VISITA, CANTIDAD_VISITAS, PAGINA, DEVICE_TYPE
                     FROM {ORACLE_SCHEMA}.VISITAS
                     WHERE VISITOR_ID = :visitor_id
                     """
@@ -156,12 +148,12 @@ class VisitsService:
                         }
                     return None
                     
-        except Exception:
-            logger.exception("Error obteniendo info del visitante")
+        except Exception as e:
+            logger.error(f"Error obteniendo info del visitante: {str(e)}")
             return None
     
     @staticmethod
-    def get_visit_statistics() -> dict[str, Any]:
+    def get_visit_statistics() -> dict:
         """
         Obtiene estadísticas generales de visitas
         
@@ -185,10 +177,7 @@ class VisitsService:
                     FROM {ORACLE_SCHEMA}.VISITAS
                     GROUP BY DEVICE_TYPE
                     """)
-                    devices = {
-                        (row[0] or "desconocido"): row[1]
-                        for row in cursor.fetchall()
-                    }
+                    devices = {row[0]: row[1] for row in cursor.fetchall()}
                     
                     # Páginas más visitadas
                     cursor.execute(f"""
@@ -198,11 +187,7 @@ class VisitsService:
                     ORDER BY visitor_count DESC
                     """)
                     top_pages = [
-                        {
-                            'page': row[0] or UNKNOWN_PAGE,
-                            'unique_visitors': row[1],
-                            'total_visits': row[2],
-                        }
+                        {'page': row[0], 'unique_visitors': row[1], 'total_visits': row[2]}
                         for row in cursor.fetchall()
                     ]
                     
@@ -213,6 +198,6 @@ class VisitsService:
                         'top_visited_pages': top_pages
                     }
                     
-        except Exception:
-            logger.exception("Error obteniendo estadísticas")
+        except Exception as e:
+            logger.error(f"Error obteniendo estadísticas: {str(e)}")
             return {}

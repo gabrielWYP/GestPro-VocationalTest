@@ -1,90 +1,36 @@
-"""Controller for privacy-preserving anonymous visit analytics."""
-
-import logging
-import re
-from uuid import UUID, uuid4
-
-from flask import jsonify, request, session
-
+"""
+Controlador para gestionar visitas de usuarios anónimos
+"""
+from flask import request, jsonify
 from services.visits_service import VisitsService
-from utils.decorators import login_required
+import logging
 
 logger = logging.getLogger(__name__)
-
-ALLOWED_PAGES = frozenset({
-    "/",
-    "/advisory",
-    "/career-detail",
-    "/careers",
-    "/login",
-    "/predicciones",
-    "/register",
-    "/riasec",
-    "/test",
-    "/test/intro",
-    "/test/responder",
-    "/upload",
-})
-UNKNOWN_PAGE = "/otro"
-VISITOR_SESSION_KEY = "analytics_visitor_id"
-MAX_USER_AGENT_LENGTH = 255
 
 
 class VisitsController:
     """Controlador para registrar y obtener estadísticas de visitas"""
-
-    @staticmethod
-    def _get_or_create_visitor_id() -> str:
-        """Return the server-signed anonymous visitor identifier."""
-        visitor_id = session.get(VISITOR_SESSION_KEY)
-        if isinstance(visitor_id, str):
-            try:
-                parsed_id = UUID(visitor_id)
-                if parsed_id.version == 4 and str(parsed_id) == visitor_id.lower():
-                    return visitor_id
-            except ValueError:
-                pass
-
-        visitor_id = str(uuid4())
-        session[VISITOR_SESSION_KEY] = visitor_id
-        session.permanent = True
-        return visitor_id
-
-    @staticmethod
-    def _detect_device_type(user_agent: str) -> str:
-        """Infer a coarse device category from the server-observed user agent."""
-        normalized = user_agent.lower()
-        if re.search(r"ipad|tablet|android(?!.*mobile)", normalized):
-            return "tablet"
-        if re.search(
-            r"mobile|android|iphone|ipod|blackberry|iemobile|opera mini",
-            normalized,
-        ):
-            return "mobile"
-        return "desktop" if normalized else "desconocido"
     
     @staticmethod
     def register_visit():
-        """Register an anonymous visit using server-derived identity metadata.
-
-        Only ``page`` is accepted from the request body and it is restricted to
-        known application routes. Identity, address, user agent, and device type
-        are derived from the signed session or the HTTP request boundary.
+        """
+        Endpoint para registrar una visita
+        Espera: visitor_id, page, user_agent, ip_address, device_type
         """
         try:
-            data = request.get_json(silent=True)
-            if not isinstance(data, dict):
+            data = request.get_json()
+            
+            visitor_id = data.get('visitor_id')
+            page = data.get('page', '/')
+            user_agent = data.get('user_agent')
+            ip_address = data.get('ip_address')
+            device_type = data.get('device_type')
+            
+            if not visitor_id:
                 return jsonify({
                     'success': False,
-                    'message': 'El cuerpo debe ser JSON válido'
+                    'message': 'visitor_id es requerido'
                 }), 400
-
-            requested_page = data.get("page", "/")
-            page = requested_page if requested_page in ALLOWED_PAGES else UNKNOWN_PAGE
-            visitor_id = VisitsController._get_or_create_visitor_id()
-            user_agent = (request.user_agent.string or "")[:MAX_USER_AGENT_LENGTH]
-            ip_address = (request.remote_addr or "")[:45]
-            device_type = VisitsController._detect_device_type(user_agent)
             
             # Registrar la visita
             result = VisitsService.register_visit(
@@ -97,47 +43,47 @@ class VisitsController:
             
             return jsonify(result), 200 if result['success'] else 400
             
-        except Exception:
-            logger.exception("Error en register_visit")
+        except Exception as e:
+            logger.error(f"Error en register_visit: {str(e)}")
             return jsonify({
                 'success': False,
-                'message': 'Error registrando la visita'
+                'message': f'Error registrando visita: {str(e)}'
             }), 500
     
     @staticmethod
-    @login_required
     def get_visitor_info():
-        """Return information only for this session's anonymous visitor."""
+        """
+        Endpoint para obtener información de un visitante
+        Query param: visitor_id
+        """
         try:
-            visitor_id = session.get(VISITOR_SESSION_KEY)
-
+            visitor_id = request.args.get('visitor_id')
+            
             if not visitor_id:
                 return jsonify({
                     'success': False,
-                    'message': 'No hay información de visita para esta sesión'
-                }), 404
-
+                    'message': 'visitor_id es requerido'
+                }), 400
+            
             visitor_info = VisitsService.get_visitor_info(visitor_id)
-
+            
             return jsonify({
                 'success': visitor_info is not None,
                 'data': visitor_info
             }), 200
-
-        except Exception:
-            logger.exception("Error en get_visitor_info")
+            
+        except Exception as e:
+            logger.error(f"Error en get_visitor_info: {str(e)}")
             return jsonify({
                 'success': False,
-                'message': 'Error obteniendo la información del visitante'
+                'message': f'Error obteniendo info: {str(e)}'
             }), 500
-
+    
     @staticmethod
-    @login_required
     def get_statistics():
-        """Return business analytics to authenticated users only.
-
-        The current user model has no administrator role, so authentication is
-        the narrowest authorization boundary supported by the repository.
+        """
+        Endpoint para obtener estadísticas generales de visitas
+        (Puede requerir autenticación admin en el futuro)
         """
         try:
             stats = VisitsService.get_visit_statistics()
@@ -147,9 +93,9 @@ class VisitsController:
                 'statistics': stats
             }), 200
             
-        except Exception:
-            logger.exception("Error en get_statistics")
+        except Exception as e:
+            logger.error(f"Error en get_statistics: {str(e)}")
             return jsonify({
                 'success': False,
-                'message': 'Error obteniendo las estadísticas'
+                'message': f'Error obteniendo estadísticas: {str(e)}'
             }), 500
