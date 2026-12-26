@@ -23,23 +23,19 @@ Una aplicación web enterprise para orientación vocacional que ayuda a usuarios
 ### 🎯 Predicción Inteligente de Carreras
 - Cálculo automático del perfil RIASEC del usuario
 - Motor de predicción que sugiere carreras afines basado en:
-  - Similitud del perfil del usuario con requirements de cada carrera
-  - Coincidencia en las 6 dimensiones RIASEC
-  - Ranking de ocupaciones recomendadas
-- Retorna carrera más afín con puntuación de similitud
+  - Similitud de coseno del perfil del usuario con el modelo de ocupaciones (basado en O*NET)
+  - Top 5 de ocupaciones más afines, con carreras asociadas (incluye carreras peruanas)
+  - Modelo de ocupaciones cacheado en memoria para evitar consultas repetidas
+- Retorna ocupación más afín con puntuación de similitud
 - Lista completa de carreras sugeridas ordenadas por relevancia
 - Exposición del perfil RIASEC del usuario
 
 ### 📚 Gestión de Carreras Profesionales
-- Base de datos de **8 carreras profesionales** con información detallada:
-  1. Ingeniería Informática
-  2. Medicina
-  3. Administración de Empresas
-  4. Psicología
-  5. Ingeniería Civil
-  6. Artes y Diseño
-  7. Derecho
-  8. Educación
+- Catálogo de carreras dinámico, almacenado en Oracle Autonomous DB
+- Paginación del catálogo (12 carreras por página, máximo 50 por request)
+- Detalle de carrera con skills y tareas asociadas
+- Imágenes por carrera: assets locales (SVG) con respaldo vía Object Storage de OCI
+- Cache en memoria de consultas frecuentes, con endpoint para limpiarlo
 - Perfiles RIASEC por carrera para matching
 - API para consulta de carreras disponibles
 
@@ -56,6 +52,11 @@ Una aplicación web enterprise para orientación vocacional que ayuda a usuarios
 - Seguimiento de progreso del usuario
 - Base de datos persistente para auditoría
 
+### 🧩 Funcionalidades Adicionales
+- **Encuestas NPS**: medición de satisfacción (Net Promoter Score) con control de elegibilidad y tiempo acumulado de uso
+- **Visitas y analítica**: registro de visitas anónimas (visitor_id) y estadísticas por página
+- **Upload de imágenes**: subida a Oracle Cloud Object Storage, individual o múltiple
+
 ### 📱 Interfaz de Usuario
 - Frontend responsivo (Desktop y Mobile)
 - Plantillas HTML modernas
@@ -67,16 +68,16 @@ Una aplicación web enterprise para orientación vocacional que ayuda a usuarios
 ### Stack Tecnológico
 - **Backend**: Flask (Python 3.10)
 - **Base de Datos**: SQLite (desarrollo) / Oracle Autonomous DB (producción)
-- **Server**: Gunicorn (4 workers, 2 threads)
+- **Server**: Gunicorn (4 workers, 2 threads, con `--preload`)
 - **Frontend**: HTML5, CSS3, JavaScript vanilla
-- **Deployment**: Docker + Docker Compose + Nginx (Reverse Proxy)
+- **Deployment**: Docker + GitHub Actions (GHCR) + K3s
 
 ### Estructura del Proyecto
 
 ```
-vocational_test_dev/
+GestPro-VocationalTest/
 ├── backend/
-│   ├── app.py                         # Punto de entrada Flask
+│   ├── app.py                         # Punto de entrada Flask (WhiteNoise en producción)
 │   ├── config.py                      # Configuración centralizada
 │   ├── requirements.txt               # Dependencias Python
 │   │
@@ -85,7 +86,10 @@ vocational_test_dev/
 │   │   ├── test_controller.py        # Test RIASEC
 │   │   ├── predictions_controller.py # Predicción de carreras
 │   │   ├── advisory_controller.py    # Asesorías
-│   │   └── career_controller.py      # Gestión de carreras
+│   │   ├── career_controller.py      # Gestión de carreras
+│   │   ├── nps_controller.py         # Encuestas NPS
+│   │   ├── upload_controller.py      # Upload de imágenes a OCI
+│   │   └── visits_controller.py      # Registro de visitas
 │   │
 │   ├── services/                      # Lógica de negocio
 │   │   ├── auth_service.py           # Autenticación
@@ -93,18 +97,19 @@ vocational_test_dev/
 │   │   ├── predictions_service.py    # Motor de predicción RIASEC
 │   │   ├── advisory_service.py       # Gestión de asesorías
 │   │   ├── career_service.py         # Datos de carreras
-│   │   └── model_service.py          # Modelos ML/matching
+│   │   ├── model_service.py          # Utilidades de matching
+│   │   ├── nps_service.py            # Encuestas NPS
+│   │   ├── upload_service.py         # Upload a OCI
+│   │   └── visits_service.py         # Visitas y analítica
 │   │
 │   ├── routes/                        # Enrutamiento y blueprints
 │   │   ├── api_routes.py             # Endpoints JSON (/api/*)
-│   │   ├── health_routes.py          # Health checks
+│   │   ├── health_routes.py          # Health checks (/health, /ready)
 │   │   └── page_routes.py            # Páginas HTML
 │   │
-│   ├── database/
-│   │   ├── db_config.py              # Configuración de conexiones
+│   ├── db/
+│   │   ├── db_config.py              # Conexión Oracle (pool, thin mode)
 │   │   └── migrations/               # Migraciones de BD
-│   │
-│   ├── models/                        # Modelos de datos ORM
 │   │
 │   └── utils/                         # Utilidades
 │       ├── errors.py                 # Clases de error personalizadas
@@ -120,47 +125,48 @@ vocational_test_dev/
 │   │   ├── predicciones.html         # Resultados y predicciones
 │   │   ├── careers.html              # Catálogo de carreras
 │   │   ├── career-detail.html        # Detalle de carrera
-│   │   └── advisory.html             # Sistema de asesorías
+│   │   ├── advisory.html             # Sistema de asesorías
+│   │   ├── upload.html               # Upload de imágenes
+│   │   ├── riasec.html               # Explicación del modelo RIASEC
+│   │   ├── nps-modal.html            # Encuesta NPS (modal)
+│   │   └── top-occupations-example.html # Ejemplo de top ocupaciones
 │   │
 │   └── static/                        # Archivos estáticos
 │       ├── css/                       # Estilos
 │       ├── js/                        # Scripts del cliente
-│       └── images/                    # Recursos visuales
+│       └── images/                    # Recursos visuales (SVG locales)
 │
 ├── scripts/
 │   ├── install.sh                    # Script de instalación
-│   └── manage.sh                     # Script de gestión
+│   ├── manage.sh                     # Script de gestión
+│   └── view_images.py                # Utilidad de imágenes
 │
-├── Dockerfile                         # Imagen Docker multi-stage
-├── docker-compose.yml                # Orquestación local
+├── .github/
+│   └── workflows/
+│       └── docker-push-ghcr.yml      # CI/CD: build multi-arch, push GHCR, deploy K3s
+│
+├── Dockerfile                         # Imagen Docker (Gunicorn --preload, usuario no-root)
 ├── TECHNICAL.md                      # Documentación técnica
 ├── BACKEND_STRUCTURE.md              # Detalle de estructura
-└── requirements.txt                  # Dependencias (local)
+└── .dockerignore                     # Exclusiones para el build Docker
 ```
 
 ## 🚀 Instalación y Ejecución
 
-### Opción 1: Con Docker Compose (Recomendado - Desarrollo Local)
+### Opción 1: Con Docker
 
 ```bash
-cd vocational_test_dev
-docker-compose up
-```
-
-La aplicación estará disponible en `http://localhost`
-
-### Opción 2: Con Docker (Producción)
-
-```bash
-cd vocational_test_dev
+cd GestPro-VocationalTest
 docker build -t vocational-test .
 docker run -p 8000:8000 vocational-test
 ```
 
-### Opción 3: Ejecución Local
+La aplicación estará disponible en `http://localhost:8000`
+
+### Opción 2: Ejecución Local
 
 ```bash
-cd vocational_test_dev
+cd GestPro-VocationalTest
 pip install -r backend/requirements.txt
 cd backend
 python app.py
@@ -169,6 +175,8 @@ python app.py
 Accede a:
 - `http://localhost:5000` (modo desarrollo con hot-reload)
 - `http://localhost:8000` (modo producción)
+
+> 💡 Las funcionalidades que usan base de datos (autenticación, carreras, predicciones) requieren las variables de entorno de la sección [Configuración](#configuración), en particular `ORACLE_CONNECTION_STRING`.
 
 ## 📊 Endpoints API
 
@@ -188,23 +196,53 @@ Accede a:
 
 ### Predicciones
 - `POST /api/predict-careers` - Predecir carreras afines basado en perfil RIASEC
-
-### Asesorías
-- `GET /api/available-times` - Obtener horarios disponibles
-- `POST /api/advisory-submit` - Agendar asesoría
+- `GET /api/occupations` - Obtener ocupaciones del modelo
 
 ### Carreras
-- Endpoints para explorar información de carreras disponibles
+- `GET /api/careers/list?page=1&per_page=12` - Catálogo paginado (máx. 50 por página)
+- `GET /api/careers/all` - Todas las carreras con skills y tareas
+- `GET /api/careers/<id>/detail` - Detalle de una carrera
+- `GET /api/careers/<id>` - Datos básicos de una carrera
+- `POST /api/careers/clear-cache` - Limpiar cache en memoria
+
+### Asesorías
+- `GET /api/advisors` - Obtener asesores disponibles
+- `GET /api/available-times` - Obtener horarios disponibles
+- `GET /api/booked-slots` - Obtener horarios ya reservados
+- `POST /api/advisory-submit` - Agendar asesoría
+- `GET /api/advisory/my-bookings` - Asesorías del usuario actual
+- `DELETE /api/advisory/<booking_id>` - Cancelar asesoría
+
+### Visitas
+- `POST /api/visits/register` - Registrar una visita anónima
+- `GET /api/visits/info` - Información del visitante
+- `GET /api/visits/statistics` - Estadísticas de visitas
+
+### Upload de Imágenes
+- `POST /api/upload/image` - Subir una imagen a Object Storage (OCI)
+- `POST /api/upload/images` - Subir múltiples imágenes
+- `GET /api/image/proxy` - Servir imágenes de OCI a través del backend (evita CORS)
+
+### Encuestas NPS
+- `GET /api/nps/check` - Verificar elegibilidad para la encuesta
+- `POST /api/nps/update-time` - Actualizar tiempo acumulado de uso
+- `POST /api/nps/submit` - Enviar respuesta NPS
+- `GET /api/nps/status` - Estado de encuestas del usuario
+
+### Health Checks
+- `GET /health` - Estado del servicio
+- `GET /ready` - Readiness check
 
 ## 🔒 Seguridad
 
-- ✅ Autenticación basada en sesiones HTTP-only
-- ✅ Validación de entrada en todos los endpoints
-- ✅ Control de acceso mediante autenticación
+- ✅ Autenticación basada en sesiones con cookies HTTP-only (expiración de 24 h)
+- ✅ Validación de entrada en registro/login y endpoints principales
+- ✅ Control de acceso mediante autenticación de sesión
 - ✅ Dockerfile con usuario no-root
 - ✅ Environment variables para secretos (no hardcodeados)
-- ✅ CORS configurado para desarrollo
 - ✅ Secret key para sesiones
+- ✅ WhiteNoise para servir archivos estáticos en producción
+- ✅ Proxy de imágenes en backend para acceder a Object Storage (OCI) sin CORS
 
 ## ⚙️ Configuración
 
@@ -216,6 +254,9 @@ ORACLE_PASSWORD=<contraseña>
 ORACLE_CONNECTION_STRING=<connection_string>
 SECRET_KEY=<clave_secreta_sesiones>
 APP_MODE=PRODUCTION
+DATABASE_PATH=<ruta_base_datos_sqlite>
+OCI_PREAUTH_URL=<url_escritura_object_storage>
+OCI_PREAUTH_URL_READ=<url_lectura_object_storage>
 ```
 
 ### En desarrollo
@@ -234,19 +275,16 @@ El proyecto usa `.env` local con valores de ejemplo
 
 ## 🔄 CI/CD
 
-El proyecto incluye GitHub Actions workflow en `.github/workflows/deploy.yml`:
-- ✅ Despliegue automático en push a rama `main`
-- ✅ Build de imagen Docker multi-stage
-- ✅ Deploy en VM privada con nginx reverse proxy
-- ✅ Rollback automático si falla validación
-- ✅ Mantenimiento de múltiples servicios en mismo puerto 80
-- ✅ Respaldo de imágenes anteriores
+El proyecto incluye GitHub Actions workflow en `.github/workflows/docker-push-ghcr.yml` ("Publicar imagen en GHCR"):
+- ✅ Build de imagen Docker multi-arquitectura (`linux/amd64`, `linux/arm64`) con Buildx
+- ✅ Publicación en GitHub Container Registry (`ghcr.io`) con tags automáticos (`latest`, `main-<sha>`, semver para tags `v*`)
+- ✅ Ejecución en runner self-hosted
+- ✅ Despliegue automático a clúster K3s vía workflow reutilizable (`gabrielWYP/K3S_Infra`)
 
 ## 📝 Documentación Adicional
 
 - [TECHNICAL.md](TECHNICAL.md) - Especificaciones técnicas detalladas
 - [BACKEND_STRUCTURE.md](BACKEND_STRUCTURE.md) - Estructura del backend
-- Tests: Ver carpeta `/tests`
 
 ## 🛠️ Desarrollo Local
 
@@ -278,15 +316,15 @@ python app.py
 - **E (Empresario)**: Liderazgo, emprendimiento, ventas
 - **C (Convencional)**: Orden, procedimientos, administración
 
-El sistema calcula un perfil del usuario en estas 6 dimensiones y lo compara con los perfiles de cada carrera para encontrar el mejor matching.
+El sistema calcula un perfil del usuario en estas 6 dimensiones y lo compara con el modelo de ocupaciones para encontrar las carreras con mejor matching.
 
 ## 🎯 Algoritmo de Predicción
 
-1. Se calcula el perfil RIASEC del usuario basado en respuestas al test
-2. Se compara con los perfiles RIASEC de cada carrera disponible
-3. Se calcula una puntuación de similitud (0-1) para cada carrera
-4. Las carreras se ordenan por similitud (mayor a menor)
-5. Se retorna la carrera más afín y las sugerencias ordenadas
+1. Se calcula el perfil RIASEC del usuario a partir de sus respuestas al test
+2. Se carga el modelo de ocupaciones (basado en O*NET) desde Oracle, cacheado en memoria
+3. Se calcula la similitud de coseno entre el perfil del usuario y cada ocupación
+4. Se seleccionan las 5 ocupaciones más afines y sus carreras asociadas (incluye carreras peruanas)
+5. Se retorna la ocupación más afín y las sugerencias ordenadas por relevancia
 
 ## 📄 Licencia
 
